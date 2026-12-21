@@ -370,13 +370,13 @@ public class MainActivity extends Activity {
         int padL = Math.max(24, cutoutLeftDp + 10);
         int padR = Math.max(24, cutoutRightDp + 10);
         int padT = Math.max(4, cutoutTopDp);
-        int padB = Math.max(12, cutoutBottomDp + 6);
+        int padB = Math.max(18, cutoutBottomDp + 12);
         String css =
                 ".dt-bar{height:calc(36px + " + padT + "px)!important;font-size:20px!important;line-height:34px!important;padding:" + padT + "px " + padR + "px 0 " + padL + "px!important;box-sizing:border-box!important;}"
                 + ".dt-menu>button{padding:0 11px!important;font-size:20px!important;}"
-                + ".dt-icon{width:72px!important;gap:3px!important;margin-left:" + padL + "px!important;margin-bottom:" + padB + "px!important;}"
-                + ".dt-icon svg{width:34px!important;height:34px!important;}"
-                + ".dt-icon span{font-size:13px!important;line-height:1.1!important;}"
+                + ".dt-icon{width:72px!important;gap:2px!important;margin-left:" + padL + "px!important;transform:translateY(-" + padB + "px)!important;}"
+                + ".dt-icon svg{width:30px!important;height:30px!important;}"
+                + ".dt-icon span{font-size:12.5px!important;line-height:1.1!important;}"
                 + ".dt-title{font-size:16px!important;min-height:24px!important;}"
                 + ".msg h1,.msg h2,.msg .m-head,.c-head h1,.c-head{font-size:clamp(18px,2.3vw,29px)!important;line-height:1.1!important;overflow-wrap:break-word!important;word-break:break-word!important;max-width:100%!important;}"
                 + ".arrays-svc-title,.arrays-team-name{font-size:15px!important;}"
