@@ -367,22 +367,30 @@ public class MainActivity extends Activity {
     }
 
     private void injectMobileScaleStyles(WebView view) {
-        int padL = Math.max(24, cutoutLeftDp + 10);
-        int padR = Math.max(24, cutoutRightDp + 10);
-        int padT = Math.max(4, cutoutTopDp);
-        int padB = Math.max(18, cutoutBottomDp + 12);
+        int padL = Math.max(22, cutoutLeftDp + 10);
+        int padR = Math.max(22, cutoutRightDp + 10);
+        int padT = Math.max(2, cutoutTopDp);
+        int padB = Math.max(10, cutoutBottomDp + 6);
         String css =
-                ".dt-bar{height:calc(36px + " + padT + "px)!important;font-size:20px!important;line-height:34px!important;padding:" + padT + "px " + padR + "px 0 " + padL + "px!important;box-sizing:border-box!important;}"
-                + ".dt-menu>button{padding:0 11px!important;font-size:20px!important;}"
-                + ".dt-icon{width:72px!important;gap:2px!important;margin-left:" + padL + "px!important;transform:translateY(-" + padB + "px)!important;}"
-                + ".dt-icon svg{width:30px!important;height:30px!important;}"
-                + ".dt-icon span{font-size:12.5px!important;line-height:1.1!important;}"
-                + ".dt-title{font-size:16px!important;min-height:24px!important;}"
-                + ".msg h1,.msg h2,.msg .m-head,.c-head h1,.c-head{font-size:clamp(18px,2.3vw,29px)!important;line-height:1.1!important;overflow-wrap:break-word!important;word-break:break-word!important;max-width:100%!important;}"
-                + ".arrays-svc-title,.arrays-team-name{font-size:15px!important;}"
-                + ".arrays-svc-desc,.arrays-team-role{font-size:12.5px!important;}"
-                + "#arrays-yt-player{transform:scale(1.18);transform-origin:right bottom;right:" + padR + "px!important;bottom:" + (padB + 2) + "px!important;}"
-                + ".arrays-modal-close{min-width:28px!important;min-height:26px!important;font-size:14px!important;}";
+                /* Full-bleed crisp top bar with rounded-corner horizontal padding */
+                ".dt-bar{height:calc(30px + " + padT + "px)!important;font-size:17px!important;line-height:28px!important;padding:" + padT + "px " + padR + "px 0 " + padL + "px!important;box-sizing:border-box!important;}"
+                + ".dt-menu>button{padding:0 9px!important;font-size:17px!important;}"
+                /* Reserve bottom 60px dock band so desktop windows NEVER collide with icons or player */
+                + ".dt-win:not(.arrays-modal-win){max-height:calc(100% - " + (padB + 58) + "px)!important;}"
+                + ".dt-win .dt-body{overflow-y:auto!important;}"
+                + ".dt-title{font-size:14px!important;min-height:20px!important;line-height:20px!important;}"
+                /* Fix hero headline clipping inside left card */
+                + ".msg h1,.msg h2,.msg .m-head,.c-head h1,.c-head{font-size:clamp(16px,2.1vw,26px)!important;line-height:1.1!important;overflow-wrap:break-word!important;word-break:break-word!important;max-width:100%!important;}"
+                /* Pin all dock icons to one clean baseline inside bottom safe zone */
+                + ".dt-icon{top:auto!important;bottom:" + padB + "px!important;transform:none!important;margin-left:" + padL + "px!important;width:62px!important;gap:1px!important;}"
+                + ".dt-icon svg{width:26px!important;height:26px!important;}"
+                + ".dt-icon span{font-size:11px!important;line-height:1.05!important;white-space:nowrap!important;}"
+                /* Keep YT player compact & aligned on the same bottom baseline, zero overlap */
+                + "#arrays-yt-player{transform:none!important;right:" + padR + "px!important;bottom:" + padB + "px!important;max-width:min(320px,42vw)!important;}"
+                + "#arrays-yt-player:not(.minimized){width:min(320px,42vw)!important;}"
+                + "#arrays-yt-player .yt-bar{padding:2px 6px!important;font-size:11px!important;}"
+                + "#arrays-yt-player .yt-body{padding:2px 6px!important;}"
+                + ".arrays-modal-close{min-width:26px!important;min-height:24px!important;font-size:13px!important;}";
         String js = "(function(){"
                 + "function apply(){"
                 + "  var h = document.querySelector('[data-standalone]');"
@@ -391,6 +399,23 @@ public class MainActivity extends Activity {
                 + "  var st = sr.getElementById('arrays-apk-scale');"
                 + "  if(!st){ st = document.createElement('style'); st.id = 'arrays-apk-scale'; sr.appendChild(st); }"
                 + "  st.textContent = " + JSONObject.quote(css) + ";"
+                + "  if(!window.__arraysDockGuard){"
+                + "    window.__arraysDockGuard=true;"
+                + "    setInterval(function(){"
+                + "      var hh=document.querySelector('[data-standalone]');"
+                + "      if(!hh||!hh.shadowRoot) return;"
+                + "      var d=hh.shadowRoot.querySelector('.dt-desk');"
+                + "      if(!d) return;"
+                + "      var maxB=d.clientHeight-" + (padB + 50) + ";"
+                + "      var ws=d.querySelectorAll('.dt-win:not(.arrays-modal-win)');"
+                + "      for(var i=0;i<ws.length;i++){"
+                + "        var w=ws[i];"
+                + "        var t=w.offsetTop;"
+                + "        var avail=maxB-t;"
+                + "        if(avail>80 && w.offsetHeight>avail){ w.style.height=avail+'px'; }"
+                + "      }"
+                + "    },500);"
+                + "  }"
                 + "  return true;"
                 + "}"
                 + "if(!apply()){var t=setInterval(function(){if(apply())clearInterval(t);},300);setTimeout(function(){clearInterval(t);},12000);}"
