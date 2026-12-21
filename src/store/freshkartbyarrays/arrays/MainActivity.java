@@ -1,0 +1,418 @@
+package store.freshkartbyarrays.arrays;
+
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.ProgressDialog;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.content.pm.PackageInfo;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Message;
+import android.provider.Settings;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
+import android.webkit.CookieManager;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+
+public class MainActivity extends Activity {
+    private static final String START_URL = "https://meter.freshkartbyarrays.store/out-of-office/";
+    private static final String INTERNAL_HOST = "meter.freshkartbyarrays.store";
+    private static final String GITHUB_REPO = "5ourav-dev/arrays-app";
+    private static final String GITHUB_RELEASES_API = "https://api.github.com/repos/" + GITHUB_REPO + "/releases/latest";
+    private static final int FILE_CHOOSER_REQ = 1001;
+    private static final int INSTALL_PERM_REQ = 1002;
+
+    private WebView webView;
+    private ValueCallback<Uri[]> filePathCallback;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private boolean pendingInstallAfterPermission = false;
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+
+        Window win = getWindow();
+        win.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        win.setStatusBarColor(Color.parseColor("#14100b"));
+        win.setNavigationBarColor(Color.parseColor("#14100b"));
+        applyImmersiveMode();
+
+        webView = new WebView(this);
+        webView.setBackgroundColor(Color.parseColor("#14100b"));
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        setContentView(webView);
+
+        WebSettings s = webView.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setUseWideViewPort(true);
+        s.setLoadWithOverviewMode(true);
+        s.setSupportMultipleWindows(true);
+        s.setJavaScriptCanOpenWindowsAutomatically(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(true);
+        s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        s.setBuiltInZoomControls(false);
+        s.setDisplayZoomControls(false);
+
+        CookieManager cm = CookieManager.getInstance();
+        cm.setAcceptCookie(true);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            cm.setAcceptThirdPartyCookies(webView, true);
+        }
+
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return handleUri(request.getUrl());
+            }
+
+            @SuppressWarnings("deprecation")
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                return handleUri(Uri.parse(url));
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request.isForMainFrame()) {
+                    showOfflinePage();
+                }
+            }
+
+            private boolean handleUri(Uri uri) {
+                if (uri == null) return false;
+                String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase();
+                if ("http".equals(scheme) || "https".equals(scheme)) {
+                    String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase();
+                    if (INTERNAL_HOST.equals(host)) {
+                        return false;
+                    }
+                }
+                try {
+                    Intent intent = new Intent(Intent.ACTION_VIEW, uri);
+                    startActivity(intent);
+                    return true;
+                } catch (ActivityNotFoundException ignored) {
+                    return true;
+                }
+            }
+        });
+
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
+                WebView temp = new WebView(view.getContext());
+                temp.setWebViewClient(new WebViewClient() {
+                    @Override
+                    public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
+                        Uri u = req.getUrl();
+                        String host = u != null && u.getHost() != null ? u.getHost().toLowerCase() : "";
+                        if (INTERNAL_HOST.equals(host)) {
+                            webView.loadUrl(u.toString());
+                        } else if (u != null) {
+                            try {
+                                startActivity(new Intent(Intent.ACTION_VIEW, u));
+                            } catch (ActivityNotFoundException ignored) {}
+                        }
+                        return true;
+                    }
+                });
+                WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
+                transport.setWebView(temp);
+                resultMsg.sendToTarget();
+                return true;
+            }
+
+            @Override
+            public boolean onShowFileChooser(WebView wv, ValueCallback<Uri[]> cb, FileChooserParams params) {
+                if (filePathCallback != null) {
+                    filePathCallback.onReceiveValue(null);
+                }
+                filePathCallback = cb;
+                try {
+                    startActivityForResult(params.createIntent(), FILE_CHOOSER_REQ);
+                    return true;
+                } catch (ActivityNotFoundException e) {
+                    filePathCallback = null;
+                    return false;
+                }
+            }
+        });
+
+        if (savedInstanceState != null) {
+            webView.restoreState(savedInstanceState);
+        } else {
+            webView.loadUrl(START_URL);
+        }
+
+        checkForGithubUpdate();
+    }
+
+    private void checkForGithubUpdate() {
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(GITHUB_RELEASES_API);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(6000);
+                conn.setRequestProperty("Accept", "application/vnd.github+json");
+                conn.setRequestProperty("User-Agent", "ArraysApp/" + getCurrentVersionName());
+                if (conn.getResponseCode() != 200) return;
+
+                BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line);
+                br.close();
+
+                JSONObject rel = new JSONObject(sb.toString());
+                String tag = rel.optString("tag_name", "").trim();
+                String notes = rel.optString("body", "").trim();
+                String current = getCurrentVersionName();
+                if (tag.isEmpty() || !isNewerVersion(tag, current)) return;
+
+                JSONArray assets = rel.optJSONArray("assets");
+                String apkUrl = null;
+                if (assets != null) {
+                    for (int i = 0; i < assets.length(); i++) {
+                        JSONObject a = assets.optJSONObject(i);
+                        if (a == null) continue;
+                        String name = a.optString("name", "").toLowerCase();
+                        if (name.endsWith(".apk")) {
+                            apkUrl = a.optString("browser_download_url", "");
+                            break;
+                        }
+                    }
+                }
+                if (apkUrl == null || apkUrl.isEmpty()) return;
+
+                final String fTag = tag;
+                final String fUrl = apkUrl;
+                final String fNotes = notes.isEmpty() ? "A newer version of Arrays' is ready to install." : notes;
+                mainHandler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    new AlertDialog.Builder(this)
+                            .setTitle("Update Available (" + fTag + ")")
+                            .setMessage("Current: v" + current + "\n\n" + fNotes)
+                            .setPositiveButton("Update Now", (d, w) -> downloadAndInstallApk(fUrl, fTag))
+                            .setNegativeButton("Later", null)
+                            .show();
+                });
+            } catch (Exception ignored) {
+                // Silent fail when offline or repo not yet published
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }).start();
+    }
+
+    private String getCurrentVersionName() {
+        try {
+            PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return pi.versionName == null ? "0.0.0" : pi.versionName;
+        } catch (Exception e) {
+            return "0.0.0";
+        }
+    }
+
+    private boolean isNewerVersion(String remoteTag, String localVer) {
+        int[] r = parseVersion(remoteTag);
+        int[] l = parseVersion(localVer);
+        for (int i = 0; i < 3; i++) {
+            if (r[i] > l[i]) return true;
+            if (r[i] < l[i]) return false;
+        }
+        return false;
+    }
+
+    private int[] parseVersion(String raw) {
+        String clean = raw.replaceAll("^[^0-9]*", "").split("[^0-9.]")[0];
+        String[] parts = clean.split("\\.");
+        int[] out = new int[]{0, 0, 0};
+        for (int i = 0; i < Math.min(3, parts.length); i++) {
+            try {
+                out[i] = Integer.parseInt(parts[i]);
+            } catch (NumberFormatException ignored) {}
+        }
+        return out;
+    }
+
+    @SuppressWarnings("deprecation")
+    private void downloadAndInstallApk(String downloadUrl, String tag) {
+        ProgressDialog pd = new ProgressDialog(this);
+        pd.setTitle("Downloading " + tag);
+        pd.setMessage("Please wait…");
+        pd.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
+        pd.setMax(100);
+        pd.setCancelable(false);
+        pd.show();
+
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(downloadUrl);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setInstanceFollowRedirects(true);
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(30000);
+                conn.setRequestProperty("User-Agent", "ArraysApp/" + getCurrentVersionName());
+                if (conn.getResponseCode() != 200) {
+                    throw new Exception("HTTP " + conn.getResponseCode());
+                }
+
+                int total = conn.getContentLength();
+                File outFile = UpdateProvider.getUpdateFile(this);
+                try (InputStream in = conn.getInputStream();
+                     FileOutputStream out = new FileOutputStream(outFile)) {
+                    byte[] buf = new byte[8192];
+                    int read;
+                    long done = 0;
+                    while ((read = in.read(buf)) != -1) {
+                        out.write(buf, 0, read);
+                        done += read;
+                        if (total > 0) {
+                            final int pct = (int) Math.min(100, (done * 100L) / total);
+                            mainHandler.post(() -> pd.setProgress(pct));
+                        }
+                    }
+                    out.flush();
+                }
+
+                mainHandler.post(() -> {
+                    pd.dismiss();
+                    triggerApkInstall();
+                });
+            } catch (Exception e) {
+                mainHandler.post(() -> {
+                    pd.dismiss();
+                    Toast.makeText(this, "Update download failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                });
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }).start();
+    }
+
+    private void triggerApkInstall() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
+            pendingInstallAfterPermission = true;
+            Toast.makeText(this, "Allow \"Install unknown apps\" for Arrays' to finish updating.", Toast.LENGTH_LONG).show();
+            Intent perm = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()));
+            startActivityForResult(perm, INSTALL_PERM_REQ);
+            return;
+        }
+        Intent install = new Intent(Intent.ACTION_VIEW);
+        install.setDataAndType(UpdateProvider.getUpdateUri(), "application/vnd.android.package-archive");
+        install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        startActivity(install);
+    }
+
+    private void showOfflinePage() {
+        String html = "<!doctype html><html><head><meta charset='utf-8'>"
+                + "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+                + "<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;"
+                + "background:#14100b;color:#f8f9ff;font-family:monospace;text-align:center;padding:24px;}"
+                + ".box{border:2px solid #f8f9ff;box-shadow:5px 5px 0 #5461c8;padding:28px 24px;max-width:340px;}"
+                + "h1{margin:0 0 10px;font-size:22px;}p{opacity:.8;font-size:13px;line-height:1.5;}"
+                + "a{display:inline-block;margin-top:16px;padding:10px 20px;background:#f8f9ff;color:#14100b;"
+                + "text-decoration:none;font-weight:700;border:2px solid #f8f9ff;}</style></head>"
+                + "<body><div class='box'><h1>Arrays'</h1>"
+                + "<p>Couldn't connect right now. Check your internet connection and try again.</p>"
+                + "<a href='" + START_URL + "'>Retry</a></div></body></html>";
+        webView.loadDataWithBaseURL(START_URL, html, "text/html", "UTF-8", null);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == INSTALL_PERM_REQ && pendingInstallAfterPermission) {
+            pendingInstallAfterPermission = false;
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || getPackageManager().canRequestPackageInstalls()) {
+                triggerApkInstall();
+            }
+            return;
+        }
+        if (requestCode == FILE_CHOOSER_REQ && filePathCallback != null) {
+            Uri[] results = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
+            filePathCallback.onReceiveValue(results);
+            filePathCallback = null;
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        webView.saveState(outState);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void applyImmersiveMode() {
+        View decor = getWindow().getDecorView();
+        decor.setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        | View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        );
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            applyImmersiveMode();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        CookieManager.getInstance().flush();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (webView != null && webView.canGoBack()) {
+            webView.goBack();
+        } else {
+            super.onBackPressed();
+        }
+    }
+}
