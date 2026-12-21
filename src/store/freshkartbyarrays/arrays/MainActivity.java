@@ -57,6 +57,10 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> filePathCallback;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private boolean pendingInstallAfterPermission = false;
+    private int cutoutLeftDp = 0;
+    private int cutoutRightDp = 0;
+    private int cutoutTopDp = 0;
+    private int cutoutBottomDp = 0;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -81,25 +85,20 @@ public class MainActivity extends Activity {
         FrameLayout rootContainer = new FrameLayout(this);
         rootContainer.setBackgroundColor(Color.parseColor("#14100b"));
 
-        int basePadH = dp(18);
-        int basePadV = dp(10);
-        rootContainer.setPadding(basePadH, basePadV, basePadH, basePadV);
-
         rootContainer.setOnApplyWindowInsetsListener((v, insets) -> {
-            int left = basePadH;
-            int top = basePadV;
-            int right = basePadH;
-            int bottom = basePadV;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 DisplayCutout cutout = insets.getDisplayCutout();
                 if (cutout != null) {
-                    left = Math.max(left, cutout.getSafeInsetLeft() + dp(6));
-                    top = Math.max(top, cutout.getSafeInsetTop() + dp(4));
-                    right = Math.max(right, cutout.getSafeInsetRight() + dp(6));
-                    bottom = Math.max(bottom, cutout.getSafeInsetBottom() + dp(4));
+                    float d = getResources().getDisplayMetrics().density;
+                    cutoutLeftDp = Math.round(cutout.getSafeInsetLeft() / d);
+                    cutoutRightDp = Math.round(cutout.getSafeInsetRight() / d);
+                    cutoutTopDp = Math.round(cutout.getSafeInsetTop() / d);
+                    cutoutBottomDp = Math.round(cutout.getSafeInsetBottom() / d);
+                    if (webView != null) {
+                        injectMobileScaleStyles(webView);
+                    }
                 }
             }
-            v.setPadding(left, top, right, bottom);
             return insets;
         });
 
@@ -452,27 +451,30 @@ public class MainActivity extends Activity {
     }
 
     private void injectMobileScaleStyles(WebView view) {
+        int padL = Math.max(24, cutoutLeftDp + 10);
+        int padR = Math.max(24, cutoutRightDp + 10);
+        int padT = Math.max(4, cutoutTopDp);
+        int padB = Math.max(12, cutoutBottomDp + 6);
+        String css =
+                ".dt-bar{height:calc(36px + " + padT + "px)!important;font-size:20px!important;line-height:34px!important;padding:" + padT + "px " + padR + "px 0 " + padL + "px!important;box-sizing:border-box!important;}"
+                + ".dt-menu>button{padding:0 11px!important;font-size:20px!important;}"
+                + ".dt-icon{width:72px!important;gap:3px!important;margin-left:" + padL + "px!important;margin-bottom:" + padB + "px!important;}"
+                + ".dt-icon svg{width:34px!important;height:34px!important;}"
+                + ".dt-icon span{font-size:13px!important;line-height:1.1!important;}"
+                + ".dt-title{font-size:16px!important;min-height:24px!important;}"
+                + ".msg h1,.msg h2,.msg .m-head,.c-head h1,.c-head{font-size:clamp(18px,2.3vw,29px)!important;line-height:1.1!important;overflow-wrap:break-word!important;word-break:break-word!important;max-width:100%!important;}"
+                + ".arrays-svc-title,.arrays-team-name{font-size:15px!important;}"
+                + ".arrays-svc-desc,.arrays-team-role{font-size:12.5px!important;}"
+                + "#arrays-yt-player{transform:scale(1.18);transform-origin:right bottom;right:" + padR + "px!important;bottom:" + (padB + 2) + "px!important;}"
+                + ".arrays-modal-close{min-width:28px!important;min-height:26px!important;font-size:14px!important;}";
         String js = "(function(){"
                 + "function apply(){"
                 + "  var h = document.querySelector('[data-standalone]');"
                 + "  if(!h || !h.shadowRoot) return false;"
                 + "  var sr = h.shadowRoot;"
-                + "  if(sr.getElementById('arrays-apk-scale')) return true;"
-                + "  var st = document.createElement('style');"
-                + "  st.id = 'arrays-apk-scale';"
-                + "  st.textContent = "
-                + "    '.dt-bar{height:36px!important;font-size:20px!important;line-height:34px!important;padding:0 6px!important;}' +"
-                + "    '.dt-menu>button{padding:0 11px!important;font-size:20px!important;}' +"
-                + "    '.dt-icon{width:72px!important;gap:3px!important;}' +"
-                + "    '.dt-icon svg{width:34px!important;height:34px!important;}' +"
-                + "    '.dt-icon span{font-size:13px!important;line-height:1.1!important;}' +"
-                + "    '.dt-title{font-size:16px!important;min-height:24px!important;}' +"
-                + "    '.msg h1,.msg h2,.msg .m-head,.c-head h1,.c-head{font-size:clamp(18px,2.3vw,29px)!important;line-height:1.1!important;overflow-wrap:break-word!important;word-break:break-word!important;max-width:100%!important;}' +"
-                + "    '.arrays-svc-title,.arrays-team-name{font-size:15px!important;}' +"
-                + "    '.arrays-svc-desc,.arrays-team-role{font-size:12.5px!important;}' +"
-                + "    '#arrays-yt-player{transform:scale(1.18);transform-origin:right bottom;right:14px!important;bottom:10px!important;}' +"
-                + "    '.arrays-modal-close{min-width:28px!important;min-height:26px!important;font-size:14px!important;}';"
-                + "  sr.appendChild(st);"
+                + "  var st = sr.getElementById('arrays-apk-scale');"
+                + "  if(!st){ st = document.createElement('style'); st.id = 'arrays-apk-scale'; sr.appendChild(st); }"
+                + "  st.textContent = " + JSONObject.quote(css) + ";"
                 + "  return true;"
                 + "}"
                 + "if(!apply()){var t=setInterval(function(){if(apply())clearInterval(t);},300);setTimeout(function(){clearInterval(t);},12000);}"

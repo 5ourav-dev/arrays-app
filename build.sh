@@ -36,6 +36,9 @@ mapfile -t CLASSES < <(find "$BUILD/classes" -name "*.class")
   --ks-key-alias arrays \
   --ks-pass pass:arrays1234 \
   --key-pass pass:arrays1234 \
+  --v1-signing-enabled true \
+  --v2-signing-enabled true \
+  --v3-signing-enabled true \
   --out "$OUT_APK" \
   "$BUILD/aligned.apk"
 
