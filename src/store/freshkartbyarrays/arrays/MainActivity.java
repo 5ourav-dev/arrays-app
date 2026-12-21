@@ -3,7 +3,6 @@ package store.freshkartbyarrays.arrays;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.app.ProgressDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
@@ -15,7 +14,6 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
-import android.provider.Settings;
 import android.view.DisplayCutout;
 import android.view.View;
 import android.view.Window;
@@ -31,15 +29,11 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
-import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -51,12 +45,10 @@ public class MainActivity extends Activity {
     private static final String GITHUB_RELEASES_API = "https://api.github.com/repos/" + GITHUB_REPO
             + "/releases/latest";
     private static final int FILE_CHOOSER_REQ = 1001;
-    private static final int INSTALL_PERM_REQ = 1002;
 
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private boolean pendingInstallAfterPermission = false;
     private int cutoutLeftDp = 0;
     private int cutoutRightDp = 0;
     private int cutoutTopDp = 0;
@@ -287,7 +279,11 @@ public class MainActivity extends Activity {
                     new AlertDialog.Builder(this)
                             .setTitle("Update Available (" + fTag + ")")
                             .setMessage("Current: v" + current + "\n\n" + fNotes)
-                            .setPositiveButton("Update Now", (d, w) -> downloadAndInstallApk(fUrl, fTag))
+                            .setPositiveButton("Download Update", (d, w) -> {
+                                try {
+                                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(fUrl)));
+                                } catch (ActivityNotFoundException ignored) {}
+                            })
                             .setNegativeButton("Later", null)
                             .show();
                 });
@@ -334,79 +330,6 @@ public class MainActivity extends Activity {
         return out;
     }
 
-    @SuppressWarnings("deprecation")
-    private void downloadAndInstallApk(String downloadUrl, String tag) {
-        ProgressDialog pd = new ProgressDialog(this);
-        pd.setTitle("Downloading " + tag);
-        pd.setMessage("Please wait…");
-        pd.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
-        pd.setMax(100);
-        pd.setCancelable(false);
-        pd.show();
-
-        new Thread(() -> {
-            HttpURLConnection conn = null;
-            try {
-                URL url = new URL(downloadUrl);
-                conn = (HttpURLConnection) url.openConnection();
-                conn.setInstanceFollowRedirects(true);
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(30000);
-                conn.setRequestProperty("User-Agent", "ArraysApp/" + getCurrentVersionName());
-                if (conn.getResponseCode() != 200) {
-                    throw new Exception("HTTP " + conn.getResponseCode());
-                }
-
-                int total = conn.getContentLength();
-                File outFile = UpdateProvider.getUpdateFile(this);
-                try (InputStream in = conn.getInputStream();
-                        FileOutputStream out = new FileOutputStream(outFile)) {
-                    byte[] buf = new byte[8192];
-                    int read;
-                    long done = 0;
-                    while ((read = in.read(buf)) != -1) {
-                        out.write(buf, 0, read);
-                        done += read;
-                        if (total > 0) {
-                            final int pct = (int) Math.min(100, (done * 100L) / total);
-                            mainHandler.post(() -> pd.setProgress(pct));
-                        }
-                    }
-                    out.flush();
-                }
-
-                mainHandler.post(() -> {
-                    pd.dismiss();
-                    triggerApkInstall();
-                });
-            } catch (Exception e) {
-                mainHandler.post(() -> {
-                    pd.dismiss();
-                    Toast.makeText(this, "Update download failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
-                });
-            } finally {
-                if (conn != null)
-                    conn.disconnect();
-            }
-        }).start();
-    }
-
-    private void triggerApkInstall() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
-            pendingInstallAfterPermission = true;
-            Toast.makeText(this, "Allow \"Install unknown apps\" for Arrays' to finish updating.", Toast.LENGTH_LONG)
-                    .show();
-            Intent perm = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:" + getPackageName()));
-            startActivityForResult(perm, INSTALL_PERM_REQ);
-            return;
-        }
-        Intent install = new Intent(Intent.ACTION_VIEW);
-        install.setDataAndType(UpdateProvider.getUpdateUri(), "application/vnd.android.package-archive");
-        install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-        startActivity(install);
-    }
-
     private void showOfflinePage() {
         String html = "<!doctype html><html><head><meta charset='utf-8'>"
                 + "<meta name='viewport' content='width=device-width,initial-scale=1'>"
@@ -424,13 +347,6 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        if (requestCode == INSTALL_PERM_REQ && pendingInstallAfterPermission) {
-            pendingInstallAfterPermission = false;
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || getPackageManager().canRequestPackageInstalls()) {
-                triggerApkInstall();
-            }
-            return;
-        }
         if (requestCode == FILE_CHOOSER_REQ && filePathCallback != null) {
             Uri[] results = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
             filePathCallback.onReceiveValue(results);
