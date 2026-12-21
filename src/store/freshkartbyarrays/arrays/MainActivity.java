@@ -16,8 +16,11 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
 import android.provider.Settings;
+import android.view.DisplayCutout;
 import android.view.View;
 import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.ValueCallback;
@@ -27,6 +30,7 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 import android.widget.Toast;
 
 import org.json.JSONArray;
@@ -44,7 +48,8 @@ public class MainActivity extends Activity {
     private static final String START_URL = "https://meter.freshkartbyarrays.store/out-of-office/";
     private static final String INTERNAL_HOST = "meter.freshkartbyarrays.store";
     private static final String GITHUB_REPO = "5ourav-dev/arrays-app";
-    private static final String GITHUB_RELEASES_API = "https://api.github.com/repos/" + GITHUB_REPO + "/releases/latest";
+    private static final String GITHUB_RELEASES_API = "https://api.github.com/repos/" + GITHUB_REPO
+            + "/releases/latest";
     private static final int FILE_CHOOSER_REQ = 1001;
     private static final int INSTALL_PERM_REQ = 1002;
 
@@ -61,14 +66,52 @@ public class MainActivity extends Activity {
 
         Window win = getWindow();
         win.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        win.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         win.setStatusBarColor(Color.parseColor("#14100b"));
         win.setNavigationBarColor(Color.parseColor("#14100b"));
-        applyImmersiveMode();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            WindowManager.LayoutParams lp = win.getAttributes();
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            win.setAttributes(lp);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            win.setDecorFitsSystemWindows(false);
+        }
+
+        FrameLayout rootContainer = new FrameLayout(this);
+        rootContainer.setBackgroundColor(Color.parseColor("#14100b"));
+
+        int basePadH = dp(18);
+        int basePadV = dp(10);
+        rootContainer.setPadding(basePadH, basePadV, basePadH, basePadV);
+
+        rootContainer.setOnApplyWindowInsetsListener((v, insets) -> {
+            int left = basePadH;
+            int top = basePadV;
+            int right = basePadH;
+            int bottom = basePadV;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                DisplayCutout cutout = insets.getDisplayCutout();
+                if (cutout != null) {
+                    left = Math.max(left, cutout.getSafeInsetLeft() + dp(6));
+                    top = Math.max(top, cutout.getSafeInsetTop() + dp(4));
+                    right = Math.max(right, cutout.getSafeInsetRight() + dp(6));
+                    bottom = Math.max(bottom, cutout.getSafeInsetBottom() + dp(4));
+                }
+            }
+            v.setPadding(left, top, right, bottom);
+            return insets;
+        });
 
         webView = new WebView(this);
         webView.setBackgroundColor(Color.parseColor("#14100b"));
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        setContentView(webView);
+        rootContainer.addView(webView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+        ));
+        setContentView(rootContainer);
+        applyImmersiveMode();
 
         WebSettings s = webView.getSettings();
         s.setJavaScriptEnabled(true);
@@ -85,6 +128,7 @@ public class MainActivity extends Activity {
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         s.setBuiltInZoomControls(false);
         s.setDisplayZoomControls(false);
+        s.setTextZoom(100);
 
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
@@ -105,6 +149,14 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                if (url != null && url.contains(INTERNAL_HOST) && !url.contains("/admin.php") && !url.contains("/portal.php")) {
+                    injectMobileScaleStyles(view);
+                }
+            }
+
+            @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request.isForMainFrame()) {
                     showOfflinePage();
@@ -112,7 +164,8 @@ public class MainActivity extends Activity {
             }
 
             private boolean handleUri(Uri uri) {
-                if (uri == null) return false;
+                if (uri == null)
+                    return false;
                 String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase();
                 if ("http".equals(scheme) || "https".equals(scheme)) {
                     String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase();
@@ -144,7 +197,8 @@ public class MainActivity extends Activity {
                         } else if (u != null) {
                             try {
                                 startActivity(new Intent(Intent.ACTION_VIEW, u));
-                            } catch (ActivityNotFoundException ignored) {}
+                            } catch (ActivityNotFoundException ignored) {
+                            }
                         }
                         return true;
                     }
@@ -191,26 +245,30 @@ public class MainActivity extends Activity {
                 conn.setReadTimeout(6000);
                 conn.setRequestProperty("Accept", "application/vnd.github+json");
                 conn.setRequestProperty("User-Agent", "ArraysApp/" + getCurrentVersionName());
-                if (conn.getResponseCode() != 200) return;
+                if (conn.getResponseCode() != 200)
+                    return;
 
                 BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()));
                 StringBuilder sb = new StringBuilder();
                 String line;
-                while ((line = br.readLine()) != null) sb.append(line);
+                while ((line = br.readLine()) != null)
+                    sb.append(line);
                 br.close();
 
                 JSONObject rel = new JSONObject(sb.toString());
                 String tag = rel.optString("tag_name", "").trim();
                 String notes = rel.optString("body", "").trim();
                 String current = getCurrentVersionName();
-                if (tag.isEmpty() || !isNewerVersion(tag, current)) return;
+                if (tag.isEmpty() || !isNewerVersion(tag, current))
+                    return;
 
                 JSONArray assets = rel.optJSONArray("assets");
                 String apkUrl = null;
                 if (assets != null) {
                     for (int i = 0; i < assets.length(); i++) {
                         JSONObject a = assets.optJSONObject(i);
-                        if (a == null) continue;
+                        if (a == null)
+                            continue;
                         String name = a.optString("name", "").toLowerCase();
                         if (name.endsWith(".apk")) {
                             apkUrl = a.optString("browser_download_url", "");
@@ -218,13 +276,15 @@ public class MainActivity extends Activity {
                         }
                     }
                 }
-                if (apkUrl == null || apkUrl.isEmpty()) return;
+                if (apkUrl == null || apkUrl.isEmpty())
+                    return;
 
                 final String fTag = tag;
                 final String fUrl = apkUrl;
                 final String fNotes = notes.isEmpty() ? "A newer version of Arrays' is ready to install." : notes;
                 mainHandler.post(() -> {
-                    if (isFinishing() || isDestroyed()) return;
+                    if (isFinishing() || isDestroyed())
+                        return;
                     new AlertDialog.Builder(this)
                             .setTitle("Update Available (" + fTag + ")")
                             .setMessage("Current: v" + current + "\n\n" + fNotes)
@@ -235,7 +295,8 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) {
                 // Silent fail when offline or repo not yet published
             } finally {
-                if (conn != null) conn.disconnect();
+                if (conn != null)
+                    conn.disconnect();
             }
         }).start();
     }
@@ -253,8 +314,10 @@ public class MainActivity extends Activity {
         int[] r = parseVersion(remoteTag);
         int[] l = parseVersion(localVer);
         for (int i = 0; i < 3; i++) {
-            if (r[i] > l[i]) return true;
-            if (r[i] < l[i]) return false;
+            if (r[i] > l[i])
+                return true;
+            if (r[i] < l[i])
+                return false;
         }
         return false;
     }
@@ -262,11 +325,12 @@ public class MainActivity extends Activity {
     private int[] parseVersion(String raw) {
         String clean = raw.replaceAll("^[^0-9]*", "").split("[^0-9.]")[0];
         String[] parts = clean.split("\\.");
-        int[] out = new int[]{0, 0, 0};
+        int[] out = new int[] { 0, 0, 0 };
         for (int i = 0; i < Math.min(3, parts.length); i++) {
             try {
                 out[i] = Integer.parseInt(parts[i]);
-            } catch (NumberFormatException ignored) {}
+            } catch (NumberFormatException ignored) {
+            }
         }
         return out;
     }
@@ -297,7 +361,7 @@ public class MainActivity extends Activity {
                 int total = conn.getContentLength();
                 File outFile = UpdateProvider.getUpdateFile(this);
                 try (InputStream in = conn.getInputStream();
-                     FileOutputStream out = new FileOutputStream(outFile)) {
+                        FileOutputStream out = new FileOutputStream(outFile)) {
                     byte[] buf = new byte[8192];
                     int read;
                     long done = 0;
@@ -322,7 +386,8 @@ public class MainActivity extends Activity {
                     Toast.makeText(this, "Update download failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
                 });
             } finally {
-                if (conn != null) conn.disconnect();
+                if (conn != null)
+                    conn.disconnect();
             }
         }).start();
     }
@@ -330,8 +395,10 @@ public class MainActivity extends Activity {
     private void triggerApkInstall() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
             pendingInstallAfterPermission = true;
-            Toast.makeText(this, "Allow \"Install unknown apps\" for Arrays' to finish updating.", Toast.LENGTH_LONG).show();
-            Intent perm = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()));
+            Toast.makeText(this, "Allow \"Install unknown apps\" for Arrays' to finish updating.", Toast.LENGTH_LONG)
+                    .show();
+            Intent perm = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + getPackageName()));
             startActivityForResult(perm, INSTALL_PERM_REQ);
             return;
         }
@@ -380,8 +447,48 @@ public class MainActivity extends Activity {
         webView.saveState(outState);
     }
 
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private void injectMobileScaleStyles(WebView view) {
+        String js = "(function(){"
+                + "function apply(){"
+                + "  var h = document.querySelector('[data-standalone]');"
+                + "  if(!h || !h.shadowRoot) return false;"
+                + "  var sr = h.shadowRoot;"
+                + "  if(sr.getElementById('arrays-apk-scale')) return true;"
+                + "  var st = document.createElement('style');"
+                + "  st.id = 'arrays-apk-scale';"
+                + "  st.textContent = "
+                + "    '.dt-bar{height:36px!important;font-size:20px!important;line-height:34px!important;padding:0 6px!important;}' +"
+                + "    '.dt-menu>button{padding:0 11px!important;font-size:20px!important;}' +"
+                + "    '.dt-icon{width:72px!important;gap:3px!important;}' +"
+                + "    '.dt-icon svg{width:34px!important;height:34px!important;}' +"
+                + "    '.dt-icon span{font-size:13px!important;line-height:1.1!important;}' +"
+                + "    '.dt-title{font-size:16px!important;min-height:24px!important;}' +"
+                + "    '.msg h1,.msg h2,.msg .m-head,.c-head h1,.c-head{font-size:clamp(18px,2.3vw,29px)!important;line-height:1.1!important;overflow-wrap:break-word!important;word-break:break-word!important;max-width:100%!important;}' +"
+                + "    '.arrays-svc-title,.arrays-team-name{font-size:15px!important;}' +"
+                + "    '.arrays-svc-desc,.arrays-team-role{font-size:12.5px!important;}' +"
+                + "    '#arrays-yt-player{transform:scale(1.18);transform-origin:right bottom;right:14px!important;bottom:10px!important;}' +"
+                + "    '.arrays-modal-close{min-width:28px!important;min-height:26px!important;font-size:14px!important;}';"
+                + "  sr.appendChild(st);"
+                + "  return true;"
+                + "}"
+                + "if(!apply()){var t=setInterval(function(){if(apply())clearInterval(t);},300);setTimeout(function(){clearInterval(t);},12000);}"
+                + "})();";
+        view.evaluateJavascript(js, null);
+    }
+
     @SuppressWarnings("deprecation")
     private void applyImmersiveMode() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsetsController ctrl = getWindow().getInsetsController();
+            if (ctrl != null) {
+                ctrl.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                ctrl.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            }
+        }
         View decor = getWindow().getDecorView();
         decor.setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
@@ -389,8 +496,7 @@ public class MainActivity extends Activity {
                         | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                         | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                         | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-        );
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
     }
 
     @Override
