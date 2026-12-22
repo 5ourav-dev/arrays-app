@@ -1,12 +1,15 @@
 package store.freshkartbyarrays.arrays;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.ProgressDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -14,6 +17,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
+import android.provider.Settings;
 import android.view.DisplayCutout;
 import android.view.View;
 import android.view.Window;
@@ -21,6 +25,7 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
+import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -29,11 +34,15 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -42,13 +51,16 @@ public class MainActivity extends Activity {
     private static final String START_URL = "https://meter.freshkartbyarrays.store/out-of-office/";
     private static final String INTERNAL_HOST = "meter.freshkartbyarrays.store";
     private static final String GITHUB_REPO = "5ourav-dev/arrays-app";
-    private static final String GITHUB_RELEASES_API = "https://api.github.com/repos/" + GITHUB_REPO
-            + "/releases/latest";
+    private static final String GITHUB_RELEASES_API = "https://api.github.com/repos/" + GITHUB_REPO + "/releases/latest";
     private static final int FILE_CHOOSER_REQ = 1001;
+    private static final int INSTALL_PERM_REQ = 1002;
+    private static final int CAMERA_PERM_REQ = 1003;
 
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
+    private PermissionRequest pendingWebPermission;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private boolean pendingInstallAfterPermission = false;
     private int cutoutLeftDp = 0;
     private int cutoutRightDp = 0;
     private int cutoutTopDp = 0;
@@ -142,7 +154,7 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                if (url != null && url.contains(INTERNAL_HOST) && !url.contains("/admin.php") && !url.contains("/portal.php")) {
+                if (url != null && url.contains(INTERNAL_HOST) && !url.contains("/admin.php") && !url.contains("/portal.php") && !url.contains("/device-login.php")) {
                     injectMobileScaleStyles(view);
                 }
             }
@@ -155,8 +167,7 @@ public class MainActivity extends Activity {
             }
 
             private boolean handleUri(Uri uri) {
-                if (uri == null)
-                    return false;
+                if (uri == null) return false;
                 String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase();
                 if ("http".equals(scheme) || "https".equals(scheme)) {
                     String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase();
@@ -176,6 +187,30 @@ public class MainActivity extends Activity {
 
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
+            public void onPermissionRequest(final PermissionRequest request) {
+                mainHandler.post(() -> {
+                    boolean wantsVideo = false;
+                    for (String r : request.getResources()) {
+                        if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)) {
+                            wantsVideo = true;
+                            break;
+                        }
+                    }
+                    if (!wantsVideo) {
+                        request.grant(request.getResources());
+                        return;
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                            checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                        pendingWebPermission = request;
+                        requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA_PERM_REQ);
+                    } else {
+                        request.grant(request.getResources());
+                    }
+                });
+            }
+
+            @Override
             public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
                 WebView temp = new WebView(view.getContext());
                 temp.setWebViewClient(new WebViewClient() {
@@ -188,8 +223,7 @@ public class MainActivity extends Activity {
                         } else if (u != null) {
                             try {
                                 startActivity(new Intent(Intent.ACTION_VIEW, u));
-                            } catch (ActivityNotFoundException ignored) {
-                            }
+                            } catch (ActivityNotFoundException ignored) {}
                         }
                         return true;
                     }
@@ -216,13 +250,53 @@ public class MainActivity extends Activity {
             }
         });
 
-        if (savedInstanceState != null) {
+        String deepUrl = extractDeepLinkUrl(getIntent());
+        if (deepUrl != null) {
+            webView.loadUrl(deepUrl);
+        } else if (savedInstanceState != null) {
             webView.restoreState(savedInstanceState);
         } else {
             webView.loadUrl(START_URL);
         }
 
         checkForGithubUpdate();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        String deepUrl = extractDeepLinkUrl(intent);
+        if (deepUrl != null && webView != null) {
+            webView.loadUrl(deepUrl);
+        }
+    }
+
+    private String extractDeepLinkUrl(Intent intent) {
+        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) return null;
+        Uri data = intent.getData();
+        if (data == null) return null;
+        String host = data.getHost() == null ? "" : data.getHost().toLowerCase();
+        if (INTERNAL_HOST.equals(host)) {
+            return data.toString();
+        }
+        return null;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        if (requestCode == CAMERA_PERM_REQ && pendingWebPermission != null) {
+            PermissionRequest req = pendingWebPermission;
+            pendingWebPermission = null;
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                req.grant(req.getResources());
+            } else {
+                req.deny();
+                Toast.makeText(this, "Camera permission is needed to scan QR codes.", Toast.LENGTH_LONG).show();
+            }
+            return;
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
     }
 
     private void checkForGithubUpdate() {
@@ -236,30 +310,26 @@ public class MainActivity extends Activity {
                 conn.setReadTimeout(6000);
                 conn.setRequestProperty("Accept", "application/vnd.github+json");
                 conn.setRequestProperty("User-Agent", "ArraysApp/" + getCurrentVersionName());
-                if (conn.getResponseCode() != 200)
-                    return;
+                if (conn.getResponseCode() != 200) return;
 
                 BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()));
                 StringBuilder sb = new StringBuilder();
                 String line;
-                while ((line = br.readLine()) != null)
-                    sb.append(line);
+                while ((line = br.readLine()) != null) sb.append(line);
                 br.close();
 
                 JSONObject rel = new JSONObject(sb.toString());
                 String tag = rel.optString("tag_name", "").trim();
                 String notes = rel.optString("body", "").trim();
                 String current = getCurrentVersionName();
-                if (tag.isEmpty() || !isNewerVersion(tag, current))
-                    return;
+                if (tag.isEmpty() || !isNewerVersion(tag, current)) return;
 
                 JSONArray assets = rel.optJSONArray("assets");
                 String apkUrl = null;
                 if (assets != null) {
                     for (int i = 0; i < assets.length(); i++) {
                         JSONObject a = assets.optJSONObject(i);
-                        if (a == null)
-                            continue;
+                        if (a == null) continue;
                         String name = a.optString("name", "").toLowerCase();
                         if (name.endsWith(".apk")) {
                             apkUrl = a.optString("browser_download_url", "");
@@ -267,31 +337,24 @@ public class MainActivity extends Activity {
                         }
                     }
                 }
-                if (apkUrl == null || apkUrl.isEmpty())
-                    return;
+                if (apkUrl == null || apkUrl.isEmpty()) return;
 
                 final String fTag = tag;
                 final String fUrl = apkUrl;
                 final String fNotes = notes.isEmpty() ? "A newer version of Arrays' is ready to install." : notes;
                 mainHandler.post(() -> {
-                    if (isFinishing() || isDestroyed())
-                        return;
+                    if (isFinishing() || isDestroyed()) return;
                     new AlertDialog.Builder(this)
                             .setTitle("Update Available (" + fTag + ")")
                             .setMessage("Current: v" + current + "\n\n" + fNotes)
-                            .setPositiveButton("Download Update", (d, w) -> {
-                                try {
-                                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(fUrl)));
-                                } catch (ActivityNotFoundException ignored) {}
-                            })
+                            .setPositiveButton("Update Now", (d, w) -> downloadAndInstallApk(fUrl, fTag))
                             .setNegativeButton("Later", null)
                             .show();
                 });
             } catch (Exception ignored) {
-                // Silent fail when offline or repo not yet published
+                // Silent fail when offline
             } finally {
-                if (conn != null)
-                    conn.disconnect();
+                if (conn != null) conn.disconnect();
             }
         }).start();
     }
@@ -309,10 +372,8 @@ public class MainActivity extends Activity {
         int[] r = parseVersion(remoteTag);
         int[] l = parseVersion(localVer);
         for (int i = 0; i < 3; i++) {
-            if (r[i] > l[i])
-                return true;
-            if (r[i] < l[i])
-                return false;
+            if (r[i] > l[i]) return true;
+            if (r[i] < l[i]) return false;
         }
         return false;
     }
@@ -320,14 +381,83 @@ public class MainActivity extends Activity {
     private int[] parseVersion(String raw) {
         String clean = raw.replaceAll("^[^0-9]*", "").split("[^0-9.]")[0];
         String[] parts = clean.split("\\.");
-        int[] out = new int[] { 0, 0, 0 };
+        int[] out = new int[]{0, 0, 0};
         for (int i = 0; i < Math.min(3, parts.length); i++) {
             try {
                 out[i] = Integer.parseInt(parts[i]);
-            } catch (NumberFormatException ignored) {
-            }
+            } catch (NumberFormatException ignored) {}
         }
         return out;
+    }
+
+    @SuppressWarnings("deprecation")
+    private void downloadAndInstallApk(String downloadUrl, String tag) {
+        ProgressDialog pd = new ProgressDialog(this);
+        pd.setTitle("Downloading " + tag);
+        pd.setMessage("Installing directly inside app…");
+        pd.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
+        pd.setMax(100);
+        pd.setCancelable(false);
+        pd.show();
+
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(downloadUrl);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setInstanceFollowRedirects(true);
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(30000);
+                conn.setRequestProperty("User-Agent", "ArraysApp/" + getCurrentVersionName());
+                if (conn.getResponseCode() != 200) {
+                    throw new Exception("HTTP " + conn.getResponseCode());
+                }
+
+                int total = conn.getContentLength();
+                File outFile = UpdateProvider.getUpdateFile(this);
+                try (InputStream in = conn.getInputStream();
+                     FileOutputStream out = new FileOutputStream(outFile)) {
+                    byte[] buf = new byte[8192];
+                    int read;
+                    long done = 0;
+                    while ((read = in.read(buf)) != -1) {
+                        out.write(buf, 0, read);
+                        done += read;
+                        if (total > 0) {
+                            final int pct = (int) Math.min(100, (done * 100L) / total);
+                            mainHandler.post(() -> pd.setProgress(pct));
+                        }
+                    }
+                    out.flush();
+                }
+
+                mainHandler.post(() -> {
+                    pd.dismiss();
+                    triggerApkInstall();
+                });
+            } catch (Exception e) {
+                mainHandler.post(() -> {
+                    pd.dismiss();
+                    Toast.makeText(this, "Update download failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                });
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }).start();
+    }
+
+    private void triggerApkInstall() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
+            pendingInstallAfterPermission = true;
+            Toast.makeText(this, "Allow \"Install unknown apps\" for Arrays' to finish updating.", Toast.LENGTH_LONG).show();
+            Intent perm = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()));
+            startActivityForResult(perm, INSTALL_PERM_REQ);
+            return;
+        }
+        Intent install = new Intent(Intent.ACTION_VIEW);
+        install.setDataAndType(UpdateProvider.getUpdateUri(), "application/vnd.android.package-archive");
+        install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        startActivity(install);
     }
 
     private void showOfflinePage() {
@@ -347,6 +477,13 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == INSTALL_PERM_REQ && pendingInstallAfterPermission) {
+            pendingInstallAfterPermission = false;
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || getPackageManager().canRequestPackageInstalls()) {
+                triggerApkInstall();
+            }
+            return;
+        }
         if (requestCode == FILE_CHOOSER_REQ && filePathCallback != null) {
             Uri[] results = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
             filePathCallback.onReceiveValue(results);
@@ -362,30 +499,21 @@ public class MainActivity extends Activity {
         webView.saveState(outState);
     }
 
-    private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
-    }
-
     private void injectMobileScaleStyles(WebView view) {
         int padL = Math.max(22, cutoutLeftDp + 10);
         int padR = Math.max(22, cutoutRightDp + 10);
         int padT = Math.max(2, cutoutTopDp);
         int padB = Math.max(10, cutoutBottomDp + 6);
         String css =
-                /* Full-bleed crisp top bar with rounded-corner horizontal padding */
                 ".dt-bar{height:calc(30px + " + padT + "px)!important;font-size:17px!important;line-height:28px!important;padding:" + padT + "px " + padR + "px 0 " + padL + "px!important;box-sizing:border-box!important;}"
                 + ".dt-menu>button{padding:0 9px!important;font-size:17px!important;}"
-                /* Reserve bottom 60px dock band so desktop windows NEVER collide with icons or player */
                 + ".dt-win:not(.arrays-modal-win){max-height:calc(100% - " + (padB + 58) + "px)!important;}"
                 + ".dt-win .dt-body{overflow-y:auto!important;}"
                 + ".dt-title{font-size:14px!important;min-height:20px!important;line-height:20px!important;}"
-                /* Fix hero headline clipping inside left card */
                 + ".msg h1,.msg h2,.msg .m-head,.c-head h1,.c-head{font-size:clamp(16px,2.1vw,26px)!important;line-height:1.1!important;overflow-wrap:break-word!important;word-break:break-word!important;max-width:100%!important;}"
-                /* Pin all dock icons to one clean baseline inside bottom safe zone */
                 + ".dt-icon{top:auto!important;bottom:" + padB + "px!important;transform:none!important;margin-left:" + padL + "px!important;width:62px!important;gap:1px!important;}"
                 + ".dt-icon svg{width:26px!important;height:26px!important;}"
                 + ".dt-icon span{font-size:11px!important;line-height:1.05!important;white-space:nowrap!important;}"
-                /* Keep YT player compact & aligned on the same bottom baseline, zero overlap */
                 + "#arrays-yt-player{transform:none!important;right:" + padR + "px!important;bottom:" + padB + "px!important;max-width:min(320px,42vw)!important;}"
                 + "#arrays-yt-player:not(.minimized){width:min(320px,42vw)!important;}"
                 + "#arrays-yt-player .yt-bar{padding:2px 6px!important;font-size:11px!important;}"
