@@ -11,6 +11,10 @@ import android.content.pm.ActivityInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -46,8 +50,10 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.HashMap;
+import java.util.Map;
 
-public class MainActivity extends Activity {
+public class MainActivity extends Activity implements SensorEventListener {
     private static final String START_URL = "https://meter.freshkartbyarrays.store/out-of-office/";
     private static final String INTERNAL_HOST = "meter.freshkartbyarrays.store";
     private static final String GITHUB_REPO = "5ourav-dev/arrays-app";
@@ -65,6 +71,11 @@ public class MainActivity extends Activity {
     private int cutoutRightDp = 0;
     private int cutoutTopDp = 0;
     private int cutoutBottomDp = 0;
+    private SensorManager sensorManager;
+    private Sensor tiltSensor;
+    private float smoothGx = 0f;
+    private float smoothGy = 0f;
+    private long lastGyroPushMs = 0L;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -127,11 +138,17 @@ public class MainActivity extends Activity {
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(true);
-        s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        s.setCacheMode(WebSettings.LOAD_NO_CACHE);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         s.setBuiltInZoomControls(false);
         s.setDisplayZoomControls(false);
         s.setTextZoom(100);
+        webView.clearCache(true);
+
+        sensorManager = (SensorManager) getSystemService(SENSOR_SERVICE);
+        if (sensorManager != null) {
+            tiltSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+        }
 
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
@@ -252,14 +269,23 @@ public class MainActivity extends Activity {
 
         String deepUrl = extractDeepLinkUrl(getIntent());
         if (deepUrl != null) {
-            webView.loadUrl(deepUrl);
+            loadNoCache(deepUrl);
         } else if (savedInstanceState != null) {
             webView.restoreState(savedInstanceState);
         } else {
-            webView.loadUrl(START_URL);
+            loadNoCache(START_URL);
         }
 
         checkForGithubUpdate();
+    }
+
+    private void loadNoCache(String url) {
+        if (webView == null || url == null) return;
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Cache-Control", "no-cache, no-store, must-revalidate");
+        headers.put("Pragma", "no-cache");
+        headers.put("Expires", "0");
+        webView.loadUrl(url, headers);
     }
 
     @Override
@@ -579,10 +605,48 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        if (sensorManager != null && tiltSensor != null) {
+            sensorManager.registerListener(this, tiltSensor, SensorManager.SENSOR_DELAY_GAME);
+        }
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
+        if (sensorManager != null) {
+            sensorManager.unregisterListener(this);
+        }
         CookieManager.getInstance().flush();
     }
+
+    @Override
+    public void onSensorChanged(SensorEvent event) {
+        if (event == null || webView == null || event.values == null || event.values.length < 2) return;
+        long now = System.currentTimeMillis();
+        if (now - lastGyroPushMs < 33L) return; // ~30 Hz smooth parallax
+        lastGyroPushMs = now;
+
+        // In sensorLandscape, axis Y drives horizontal tilt and X drives vertical tilt
+        float rawX = Math.max(-6f, Math.min(6f, event.values[1])) / 6f;
+        float rawY = Math.max(-6f, Math.min(6f, event.values[0] - 4.5f)) / 6f;
+        smoothGx = smoothGx * 0.78f + rawX * 0.22f;
+        smoothGy = smoothGy * 0.78f + rawY * 0.22f;
+
+        final float nx = 0.5f + smoothGx * 0.42f;
+        final float ny = 0.5f + smoothGy * 0.42f;
+        String js = "(function(){var h=document.querySelector('[data-standalone]');if(!h||!h.shadowRoot)return;"
+                + "var dl=h.shadowRoot.querySelector('.desktop-layer');if(dl&&dl.classList.contains('show'))return;"
+                + "var cx=Math.round(window.innerWidth*" + nx + ");var cy=Math.round(window.innerHeight*" + ny + ");"
+                + "var target=h.shadowRoot.querySelector('.room')||h.shadowRoot.querySelector('.scene3d')||window;"
+                + "var ev=new PointerEvent('pointermove',{clientX:cx,clientY:cy,bubbles:true,cancelable:true,pointerType:'mouse'});"
+                + "target.dispatchEvent(ev);})();";
+        webView.evaluateJavascript(js, null);
+    }
+
+    @Override
+    public void onAccuracyChanged(Sensor sensor, int accuracy) {}
 
     @Override
     public void onBackPressed() {
