@@ -156,6 +156,31 @@ public class MainActivity extends Activity implements SensorEventListener {
             cm.setAcceptThirdPartyCookies(webView, true);
         }
 
+        webView.addJavascriptInterface(new Object() {
+            @android.webkit.JavascriptInterface
+            public void signInWithGoogle() {
+                mainHandler.post(() -> NativeGoogleAuth.signIn(MainActivity.this, new NativeGoogleAuth.Callback() {
+                    @Override
+                    public void onSuccess(String idToken) {
+                        String safe = JSONObject.quote(idToken);
+                        webView.evaluateJavascript(
+                                "window.__onNativeGoogleToken && window.__onNativeGoogleToken(" + safe + ");",
+                                null
+                        );
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        String safe = JSONObject.quote(message);
+                        webView.evaluateJavascript(
+                                "window.__onNativeGoogleError && window.__onNativeGoogleError(" + safe + ");",
+                                null
+                        );
+                    }
+                }));
+            }
+        }, "ArraysNativeAuth");
+
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
