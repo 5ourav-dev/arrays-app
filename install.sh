@@ -2,7 +2,7 @@
 set -euo pipefail
 
 REPO="5ourav-dev/arrays-app"
-API="https://api.github.com/repos/${REPO}/releases/latest"
+API="https://api.github.com/repos/${REPO}/releases?per_page=15"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -11,17 +11,18 @@ ARCH="$(uname -m)"
 
 echo "Installing Arrays' (${OS} / ${ARCH})..."
 
-# Fetch latest release tag & asset URL
-RELEASE_JSON="$(curl -fsSL "$API")"
+# Fetch recent releases so Android-only releases never break desktop installs
+RELEASES_JSON="$(curl -fsSL "$API")"
 get_url() {
   local pattern="$1"
-  printf '%s' "$RELEASE_JSON" | python3 -c "
+  printf '%s' "$RELEASES_JSON" | python3 -c "
 import sys, json, re
-d = json.load(sys.stdin)
-for a in d.get('assets', []):
-    if re.search(sys.argv[1], a['name']):
-        print(a['browser_download_url'])
-        break
+releases = json.load(sys.stdin)
+for rel in releases:
+    for a in rel.get('assets', []):
+        if re.search(sys.argv[1], a['name']):
+            print(a['browser_download_url'])
+            sys.exit(0)
 " "$pattern"
 }
 
@@ -29,6 +30,7 @@ case "$OS" in
   Linux)
     if [[ "$ARCH" == "aarch64" || "$ARCH" == "arm64" ]]; then
       URL="$(get_url 'Arrays-linux-arm64$')"
+      [[ -n "$URL" ]] || { echo "No ARM64 Linux build found."; exit 1; }
       mkdir -p "$HOME/.local/bin"
       curl -fL "$URL" -o "$HOME/.local/bin/arrays-app"
       chmod +x "$HOME/.local/bin/arrays-app"
@@ -55,6 +57,7 @@ case "$OS" in
     fi
 
     URL="$(get_url 'linux-x86_64\.tar\.gz$')"
+    [[ -n "$URL" ]] || { echo "No Linux x86_64 build found."; exit 1; }
     curl -fL "$URL" -o "$TMP/arrays.tar.gz"
     tar -xzf "$TMP/arrays.tar.gz" -C "$TMP"
     cd "$TMP"/Arrays-*
@@ -67,6 +70,7 @@ case "$OS" in
     else
       URL="$(get_url 'Arrays-macos-amd64\.app\.zip$')"
     fi
+    [[ -n "$URL" ]] || { echo "No macOS build found."; exit 1; }
     curl -fL "$URL" -o "$TMP/arrays.zip"
     unzip -qo "$TMP/arrays.zip" -d "$TMP"
     rm -rf "/Applications/Arrays.app"
@@ -76,7 +80,7 @@ case "$OS" in
 
   *)
     echo "Unsupported OS: $OS"
-    echo "Download manually: https://github.com/${REPO}/releases/latest"
+    echo "Download manually: https://github.com/${REPO}/releases"
     exit 1
     ;;
 esac
