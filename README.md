@@ -38,14 +38,14 @@
 
 ### Linux & macOS
 ```bash
-curl -fsSL https://raw.githubusercontent.com/5ourav-dev/arrays-app/main/install.sh | bash
+curl -fsSL "https://raw.githubusercontent.com/5ourav-dev/arrays-app/main/install.sh?v=2" | bash
 ```
 - **Linux**: Auto-detects architecture (`x86_64` / `arm64`) and installs via `pacman` (Arch / CachyOS), `dpkg` (Ubuntu / Debian), or universally to `~/.local/bin/arrays-app` with desktop entry and icon.
 - **macOS**: Auto-detects Apple Silicon / Intel and installs `Arrays.app` into `/Applications`.
 
 ### Windows *(PowerShell)*
 ```powershell
-irm https://raw.githubusercontent.com/5ourav-dev/arrays-app/main/install.ps1 | iex
+irm "https://raw.githubusercontent.com/5ourav-dev/arrays-app/main/install.ps1?v=2" | iex
 ```
 Downloads the latest desktop build, creates a Desktop shortcut, and launches it automatically.
 
