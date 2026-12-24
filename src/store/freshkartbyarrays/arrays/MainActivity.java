@@ -181,6 +181,52 @@ public class MainActivity extends Activity implements SensorEventListener {
             }
         }, "ArraysNativeAuth");
 
+        // Native Android notification channel & JS bridge for all live updates
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            android.app.NotificationManager nm = (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm != null) {
+                android.app.NotificationChannel ch = new android.app.NotificationChannel(
+                        "arrays_updates",
+                        "Arrays' Updates",
+                        android.app.NotificationManager.IMPORTANCE_HIGH
+                );
+                ch.setDescription("Chat replies, project updates, support alerts & app releases");
+                nm.createNotificationChannel(ch);
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1004);
+        }
+        webView.addJavascriptInterface(new Object() {
+            @android.webkit.JavascriptInterface
+            public void show(String title, String body) {
+                mainHandler.post(() -> {
+                    android.app.NotificationManager nm = (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+                    if (nm == null) return;
+                    Intent open = new Intent(MainActivity.this, MainActivity.class);
+                    open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                    android.app.PendingIntent pi = android.app.PendingIntent.getActivity(
+                            MainActivity.this,
+                            0,
+                            open,
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                                    ? android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT
+                                    : android.app.PendingIntent.FLAG_UPDATE_CURRENT
+                    );
+                    android.app.Notification.Builder nb = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                            ? new android.app.Notification.Builder(MainActivity.this, "arrays_updates")
+                            : new android.app.Notification.Builder(MainActivity.this);
+                    nb.setSmallIcon(R.mipmap.ic_launcher)
+                            .setContentTitle(title == null || title.isEmpty() ? "Arrays' Update" : title)
+                            .setContentText(body == null ? "" : body)
+                            .setAutoCancel(true)
+                            .setContentIntent(pi);
+                    nm.notify((int) (System.currentTimeMillis() & 0x7fffffff), nb.build());
+                });
+            }
+        }, "ArraysNotify");
+
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
