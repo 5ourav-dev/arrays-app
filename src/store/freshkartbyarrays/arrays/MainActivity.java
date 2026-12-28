@@ -15,6 +15,9 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
+import android.net.NetworkInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -138,12 +141,11 @@ public class MainActivity extends Activity implements SensorEventListener {
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(true);
-        s.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        applyCacheMode();
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         s.setBuiltInZoomControls(false);
         s.setDisplayZoomControls(false);
         s.setTextZoom(100);
-        webView.clearCache(true);
 
         sensorManager = (SensorManager) getSystemService(SENSOR_SERVICE);
         if (sensorManager != null) {
@@ -174,6 +176,52 @@ public class MainActivity extends Activity implements SensorEventListener {
                         String safe = JSONObject.quote(message);
                         webView.evaluateJavascript(
                                 "window.__onNativeGoogleError && window.__onNativeGoogleError(" + safe + ");",
+                                null
+                        );
+                    }
+                }));
+            }
+
+            @android.webkit.JavascriptInterface
+            public void createPasskey(String requestJson) {
+                mainHandler.post(() -> NativeGoogleAuth.createPasskey(MainActivity.this, requestJson, new NativeGoogleAuth.Callback() {
+                    @Override
+                    public void onSuccess(String responseJson) {
+                        String safe = JSONObject.quote(responseJson);
+                        webView.evaluateJavascript(
+                                "window.__onNativePasskeyCreated && window.__onNativePasskeyCreated(" + safe + ");",
+                                null
+                        );
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        String safe = JSONObject.quote(message);
+                        webView.evaluateJavascript(
+                                "window.__onNativePasskeyError && window.__onNativePasskeyError(" + safe + ");",
+                                null
+                        );
+                    }
+                }));
+            }
+
+            @android.webkit.JavascriptInterface
+            public void signInWithPasskey(String requestJson) {
+                mainHandler.post(() -> NativeGoogleAuth.signInWithPasskey(MainActivity.this, requestJson, new NativeGoogleAuth.Callback() {
+                    @Override
+                    public void onSuccess(String responseJson) {
+                        String safe = JSONObject.quote(responseJson);
+                        webView.evaluateJavascript(
+                                "window.__onNativePasskeyAuth && window.__onNativePasskeyAuth(" + safe + ");",
+                                null
+                        );
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        String safe = JSONObject.quote(message);
+                        webView.evaluateJavascript(
+                                "window.__onNativePasskeyError && window.__onNativePasskeyError(" + safe + ");",
                                 null
                         );
                     }
@@ -557,18 +605,40 @@ public class MainActivity extends Activity implements SensorEventListener {
         startActivity(install);
     }
 
+    private boolean isNetworkAvailable() {
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+        if (cm == null) return true;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            android.net.Network net = cm.getActiveNetwork();
+            if (net == null) return false;
+            NetworkCapabilities caps = cm.getNetworkCapabilities(net);
+            return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+        }
+        NetworkInfo info = cm.getActiveNetworkInfo();
+        return info != null && info.isConnected();
+    }
+
+    private void applyCacheMode() {
+        if (webView == null) return;
+        webView.getSettings().setCacheMode(
+                isNetworkAvailable() ? WebSettings.LOAD_DEFAULT : WebSettings.LOAD_CACHE_ELSE_NETWORK
+        );
+    }
+
     private void showOfflinePage() {
         String html = "<!doctype html><html><head><meta charset='utf-8'>"
                 + "<meta name='viewport' content='width=device-width,initial-scale=1'>"
                 + "<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;"
-                + "background:#14100b;color:#f8f9ff;font-family:monospace;text-align:center;padding:24px;}"
-                + ".box{border:2px solid #f8f9ff;box-shadow:5px 5px 0 #5461c8;padding:28px 24px;max-width:340px;}"
-                + "h1{margin:0 0 10px;font-size:22px;}p{opacity:.8;font-size:13px;line-height:1.5;}"
-                + "a{display:inline-block;margin-top:16px;padding:10px 20px;background:#f8f9ff;color:#14100b;"
-                + "text-decoration:none;font-weight:700;border:2px solid #f8f9ff;}</style></head>"
-                + "<body><div class='box'><h1>Arrays'</h1>"
-                + "<p>Couldn't connect right now. Check your internet connection and try again.</p>"
-                + "<a href='" + START_URL + "'>Retry</a></div></body></html>";
+                + "background:#17100c;color:#f3e3d3;font-family:monospace;text-align:center;padding:24px;}"
+                + ".box{background:#221711;border:2px solid #f3e3d3;box-shadow:5px 5px 0 #c68b59;padding:28px 24px;max-width:360px;}"
+                + "h1{margin:0 0 10px;font-size:22px;}p{opacity:.82;font-size:13px;line-height:1.5;}"
+                + "a{display:inline-block;margin-top:16px;padding:10px 20px;background:#f3e3d3;color:#17100c;"
+                + "text-decoration:none;font-weight:700;border:2px solid #f3e3d3;}</style></head>"
+                + "<body><div class='box'><h1>Arrays' · Offline</h1>"
+                + "<p>No internet connection right now. Cached pages work automatically after your first online visit.</p>"
+                + "<a href='" + START_URL + "'>Retry</a></div>"
+                + "<script>window.addEventListener('online',function(){location.href='" + START_URL + "';});</script>"
+                + "</body></html>";
         webView.loadDataWithBaseURL(START_URL, html, "text/html", "UTF-8", null);
     }
 
@@ -678,6 +748,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     @Override
     protected void onResume() {
         super.onResume();
+        applyCacheMode();
         if (sensorManager != null && tiltSensor != null) {
             sensorManager.registerListener(this, tiltSensor, SensorManager.SENSOR_DELAY_GAME);
         }
